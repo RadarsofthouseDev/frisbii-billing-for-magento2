@@ -90,7 +90,7 @@ class Invoice extends AbstractHelper
     public function get($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/$handle");
+        $response = $this->client->get($apiKey, Api::path(self::ENDPOINT, $handle));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -119,7 +119,7 @@ class Invoice extends AbstractHelper
     public function cancel($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT . "/{$handle}/cancel");
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'cancel'));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -146,7 +146,7 @@ class Invoice extends AbstractHelper
     public function getTransaction($apiKey, $handle, $transaction)
     {
         $log = ['param' => ['handle' => $handle, 'transaction' => $transaction]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/{$handle}/transaction/{$transaction}");
+        $response = $this->client->get($apiKey, Api::path(self::ENDPOINT, $handle, 'transaction', $transaction));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -173,7 +173,10 @@ class Invoice extends AbstractHelper
     public function getTransactionDetails($apiKey, $handle, $transaction)
     {
         $log = ['param' => ['handle' => $handle, 'transaction' => $transaction]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/{$handle}/transaction/{$transaction}/details");
+        $response = $this->client->get(
+            $apiKey,
+            Api::path(self::ENDPOINT, $handle, 'transaction', $transaction, 'details')
+        );
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -200,7 +203,10 @@ class Invoice extends AbstractHelper
     public function cancelTransaction($apiKey, $handle, $transaction)
     {
         $log = ['param' => ['handle' => $handle, 'transaction' => $transaction]];
-        $response = $this->client->post($apiKey, self::ENDPOINT . "/{$handle}/transaction/{$transaction}/cancel");
+        $response = $this->client->post(
+            $apiKey,
+            Api::path(self::ENDPOINT, $handle, 'transaction', $transaction, 'cancel')
+        );
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -247,7 +253,7 @@ class Invoice extends AbstractHelper
             'comment' => $comment,
             'reference' => $reference,
         ];
-        $response = $this->client->post($apiKey, self::ENDPOINT . "/$handle/manual_settle", $settle);
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'manual_settle'), $settle);
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -275,7 +281,7 @@ class Invoice extends AbstractHelper
     public function reactivate($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT . "/$handle/reactivate");
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'reactivate'));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -301,7 +307,7 @@ class Invoice extends AbstractHelper
     public function cancelSettleLater($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT . "/$handle/settle/cancel");
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'settle', 'cancel'));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -327,7 +333,7 @@ class Invoice extends AbstractHelper
     public function getMetadata($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/$handle/metadata");
+        $response = $this->client->get($apiKey, Api::path(self::ENDPOINT, $handle, 'metadata'));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);

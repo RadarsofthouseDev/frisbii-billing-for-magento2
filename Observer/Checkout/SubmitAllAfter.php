@@ -92,6 +92,8 @@ class SubmitAllAfter implements ObserverInterface
         $discountBase = 0;
         $discountTaxBase = 0;
         $discountTax = 0;
+        $reduceTotalInclTax = 0;
+        $reduceBaseTotalInclTax = 0;
 
         $parentIds = [];
         $items = $quote->getAllItems();
@@ -116,7 +118,9 @@ class SubmitAllAfter implements ObserverInterface
                         $discountTaxBase,
                         $discountTax,
                         $discount,
-                        $discountBase
+                        $discountBase,
+                        $reduceTotalInclTax,
+                        $reduceBaseTotalInclTax
                     );
                     $parentId = $quoteItem->getParentItemId();
                     if ($parentId) {
@@ -139,7 +143,9 @@ class SubmitAllAfter implements ObserverInterface
                         $discountTaxBase,
                         $discountTax,
                         $discount,
-                        $discountBase
+                        $discountBase,
+                        $reduceTotalInclTax,
+                        $reduceBaseTotalInclTax
                     );
                 }
             }
@@ -165,14 +171,17 @@ class SubmitAllAfter implements ObserverInterface
 
         $order->setSubtotal(($order->getSubtotal() - $reduceTotal));
         $order->setBaseSubtotal(($order->getBaseSubtotal() - $reduceBaseTotal));
-        $order->setSubtotalInclTax(($order->getSubtotalInclTax() - $reduceBaseTotal - $reduceBaseTax - $discountTax));
-        $order->setBaseSubtotalInclTax(
-            ($order->getBaseSubtotalInclTax() - $reduceBaseTotal - $reduceBaseTax - $discountTaxBase)
+        // subtotal incl. tax is before discount, so remove the full row total incl. tax of the subscription items
+        $order->setSubtotalInclTax($order->getSubtotalInclTax() - $reduceTotalInclTax);
+        $order->setBaseSubtotalInclTax($order->getBaseSubtotalInclTax() - $reduceBaseTotalInclTax);
+        // remove only the discount of the subscription items, the other items keep theirs
+        // (order discount is negative, item discount is positive)
+        $order->setDiscountTaxCompensationAmount($order->getDiscountTaxCompensationAmount() - $discountTax);
+        $order->setDiscountAmount($order->getDiscountAmount() + $discount);
+        $order->setBaseDiscountTaxCompensationAmount(
+            $order->getBaseDiscountTaxCompensationAmount() - $discountTaxBase
         );
-        $order->setDiscountTaxCompensationAmount(0);
-        $order->setDiscountAmount(0);
-        $order->setBaseDiscountTaxCompensationAmount(0);
-        $order->setBaseDiscountAmount(0);
+        $order->setBaseDiscountAmount($order->getBaseDiscountAmount() + $discountBase);
         $order->setTaxAmount(($order->getTaxAmount() - $reduceTax));
         $order->setBaseTaxAmount(($order->getBaseTaxAmount() - $reduceBaseTax));
         $order->setGrandTotal(($order->getGrandTotal() - $reduceTotal - $reduceTax + ($discount - $discountTax)));
@@ -199,6 +208,8 @@ class SubmitAllAfter implements ObserverInterface
      * @param int $discountTax
      * @param int $discount
      * @param int $discountBase
+     * @param float $reduceTotalInclTax
+     * @param float $reduceBaseTotalInclTax
      * @return void
      */
     public function setZero(
@@ -210,7 +221,9 @@ class SubmitAllAfter implements ObserverInterface
         &$discountTaxBase,
         &$discountTax,
         &$discount,
-        &$discountBase
+        &$discountBase,
+        &$reduceTotalInclTax,
+        &$reduceBaseTotalInclTax
     ) {
         $reduceBaseTotal += $quoteItem->getBasePrice();
         $reduceTotal += $quoteItem->getPrice();
@@ -220,6 +233,8 @@ class SubmitAllAfter implements ObserverInterface
         $discountTax += $quoteItem->getDiscountTaxCompensationAmount();
         $discount += $quoteItem->getDiscountAmount();
         $discountBase += $quoteItem->getBaseDiscountAmount();
+        $reduceTotalInclTax += $quoteItem->getRowTotalInclTax();
+        $reduceBaseTotalInclTax += $quoteItem->getBaseRowTotalInclTax();
         $quoteItem->setBasePrice(0);
         $quoteItem->setPrice(0);
         $quoteItem->setCustomPrice(0);

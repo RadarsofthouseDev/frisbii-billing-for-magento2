@@ -11,6 +11,7 @@ use Exception;
 use GuzzleHttp\Exception\GuzzleException;
 use Magento\Framework\App\Helper\AbstractHelper;
 use Magento\Framework\App\Helper\Context;
+use Radarsofthouse\BillwerkPlusSubscription\Client\Api;
 use Radarsofthouse\BillwerkPlusSubscription\Client\Checkout;
 
 class Session extends AbstractHelper
@@ -204,7 +205,7 @@ class Session extends AbstractHelper
     public function delete(string $apiKey, string $id)
     {
         $log = ['param' => ['id' => $id]];
-        $response = $this->client->delete($apiKey, self::ENDPOINT . "/$id");
+        $response = $this->client->delete($apiKey, Api::path(self::ENDPOINT, $id));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);

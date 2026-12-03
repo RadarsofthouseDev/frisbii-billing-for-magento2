@@ -8,8 +8,9 @@
     ], function(jQuery){
         var subscriptionWebhookSpan = jQuery('#subscription_webhook_span');
         jQuery('#subscription_webhook_button').click(function () {
-            var params = {};
+            var params = {form_key: jQuery('input[name="form_key"]').first().val()};
             new Ajax.Request('<?= $escaper->escapeUrl($block->getAjaxUrl()) ?>', {
+                method:         'post',
                 parameters:     params,
                 loaderArea:     false,
                 asynchronous:   true,

@@ -88,7 +88,7 @@ class Subscription extends AbstractHelper
     public function get($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/{$handle}");
+        $response = $this->client->get($apiKey, Api::path(self::ENDPOINT, $handle));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -112,7 +112,7 @@ class Subscription extends AbstractHelper
     public function getMetadata($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/$handle/metadata");
+        $response = $this->client->get($apiKey, Api::path(self::ENDPOINT, $handle, 'metadata'));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -162,7 +162,7 @@ class Subscription extends AbstractHelper
     public function onHold($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT."/$handle/on_hold", ['handle' => $handle]);
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'on_hold'), ['handle' => $handle]);
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -186,7 +186,11 @@ class Subscription extends AbstractHelper
     public function reactivate($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT."/$handle/reactivate", ['handle' => $handle]);
+        $response = $this->client->post(
+            $apiKey,
+            Api::path(self::ENDPOINT, $handle, 'reactivate'),
+            ['handle' => $handle]
+        );
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -210,7 +214,7 @@ class Subscription extends AbstractHelper
     public function cancel($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT. "/$handle/cancel", ['handle' => $handle]);
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'cancel'), ['handle' => $handle]);
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -235,7 +239,7 @@ class Subscription extends AbstractHelper
     public function uncancel($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT. "/$handle/uncancel", ['handle' => $handle]);
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'uncancel'), ['handle' => $handle]);
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -259,7 +263,7 @@ class Subscription extends AbstractHelper
     public function expire($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT. "/$handle/expire", ['handle' => $handle]);
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'expire'), ['handle' => $handle]);
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -283,7 +287,7 @@ class Subscription extends AbstractHelper
     public function delete($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->delete($apiKey, self::ENDPOINT. "/$handle", ['handle' => $handle]);
+        $response = $this->client->delete($apiKey, Api::path(self::ENDPOINT, $handle), ['handle' => $handle]);
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -308,7 +312,7 @@ class Subscription extends AbstractHelper
     public function getAddon($apiKey, $handle, $addonHandle)
     {
         $log = ['param' => ['handle' => $handle, 'addon_handle' => $addonHandle]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/$handle/add_on/$addonHandle");
+        $response = $this->client->get($apiKey, Api::path(self::ENDPOINT, $handle, 'add_on', $addonHandle));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);

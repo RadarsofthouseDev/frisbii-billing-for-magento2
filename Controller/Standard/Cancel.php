@@ -160,7 +160,14 @@ class Cancel extends Action
     public function execute()
     {
         $params = $this->request->getParams();
-        $this->logger->addDebug(__METHOD__, $params);
+        // log only the known parameters, shortened: the request can contain anything
+        $logParams = [];
+        foreach (['id', 'invoice', 'subscription', 'error'] as $key) {
+            if (isset($params[$key]) && is_scalar($params[$key])) {
+                $logParams[$key] = substr((string)$params[$key], 0, 64);
+            }
+        }
+        $this->logger->addDebug(__METHOD__, $logParams);
         if (!empty($params['error'])) {
             if ($params['error'] === "error.session.SESSION_DELETED") {
                 return $this->redirect('checkout/cart');
@@ -331,7 +338,7 @@ class Cancel extends Action
     /**
      * Check in Frisbii if the payment of the order is already done.
      *
-     * If Frisbii cannot be read, return false and the local checks (Magento transactions) decide as before.
+     * If Frisbii cannot be read, return true so the order is not cancelled.
      *
      * @param \Radarsofthouse\BillwerkPlusSubscription\Model\Session $session
      * @param OrderInterface $order
@@ -340,21 +347,36 @@ class Cancel extends Action
      */
     private function isPaidInFrisbii($session, $order, $subscriptionHandle): bool
     {
+        // when the state cannot be read, act as paid: the order is kept and left to the webhook
         try {
             $apiKey = $this->helper->getApiKey($order->getStoreId());
             if ((string)$session->getOrderType() === 'mixed_order') {
                 $charge = $this->chargeHelper->get($apiKey, (string)$order->getIncrementId());
-                $isPaid = is_array($charge)
-                    && in_array($charge['state'] ?? '', ['authorized', 'settled'], true);
+                if (!is_array($charge)) {
+                    // no charge at all means the customer has not paid
+                    if ($this->chargeHelper->isLastNotFound()) {
+                        return false;
+                    }
+                    $this->logger->addError('Unable to read the charge, order #' . $order->getIncrementId()
+                        . ' is not cancelled.');
+                    return true;
+                }
+                $isPaid = in_array($charge['state'] ?? '', ['authorized', 'settled'], true);
             } else {
                 $subscription = $this->subscriptionHelper->get($apiKey, $subscriptionHandle);
+                if (!is_array($subscription)) {
+                    $this->logger->addError('Unable to read the subscription, order #' . $order->getIncrementId()
+                        . ' is not cancelled.');
+                    return true;
+                }
                 // Frisbii creates the subscription as pending when the checkout opens,
                 // it is confirmed only when the customer has added a payment method
-                $isPaid = is_array($subscription) && !empty($subscription['payment_method_added']);
+                $isPaid = !empty($subscription['payment_method_added']);
             }
         } catch (\Throwable $exception) {
-            $this->logger->addError('Unable to check the payment state in Frisbii: ' . $exception->getMessage());
-            return false;
+            $this->logger->addError('Unable to check the payment state in Frisbii, order #'
+                . $order->getIncrementId() . ' is not cancelled: ' . $exception->getMessage());
+            return true;
         }
 
         if ($isPaid) {

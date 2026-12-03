@@ -429,7 +429,7 @@ class Data extends AbstractHelper
             $total = $total + $this->toInt($discountAmount);
         }
 
-        // other
+        // other: totals that are not lines (rounding, fees, ...), so the charge equals the order total
         if ($total != $orderTotalDue) {
             $amount = $orderTotalDue - $total;
             $line = [
@@ -439,7 +439,7 @@ class Data extends AbstractHelper
                 'vat' => 0,
                 'amount_incl_vat' => "true",
             ];
-            //            $orderLines[] = $line;
+            $orderLines[] = $line;
         }
 
         return $orderLines;
@@ -531,7 +531,9 @@ class Data extends AbstractHelper
             $payment->setAdditionalInformation([\Magento\Sales\Model\Order\Payment\Transaction::RAW_DETAILS =>
             (array)$paymentData]);
 
-            $formatedPrice = $order->getBaseCurrency()->formatTxt($order->getGrandTotal());
+            // show the amount the provider authorized (already in major units), not the order total
+            $authorizedAmount = $paymentData['amount'] ?? $order->getGrandTotal();
+            $formatedPrice = $order->getOrderCurrency()->formatTxt($authorizedAmount);
 
             $transaction = $this->transactionBuilder->setPayment($payment)
                 ->setOrder($order)
@@ -556,13 +558,11 @@ class Data extends AbstractHelper
 
             $orderStatusAfterPayment = $this->getConfig('order_status_after_payment', $order->getStoreId());
             if (!empty($orderStatusAfterPayment)) {
-                $totalDue = $this->priceHelper->currency($order->getTotalDue(), true, false);
-
                 $order->setState($orderStatusAfterPayment, true);
                 $order->setStatus($orderStatusAfterPayment);
                 $order->addStatusToHistory(
                     $order->getStatus(),
-                    'Frisbii : The authorized amount is ' . $totalDue
+                    'Frisbii : The authorized amount is ' . $formatedPrice
                 );
                 $order->save();
             }
@@ -584,6 +584,32 @@ class Data extends AbstractHelper
     public function convertAmount(int $amount)
     {
         return number_format((float)($amount / 100), 2, '.', '');
+    }
+
+    /**
+     * Compare the charge read from the API with the order total.
+     *
+     * @param array|bool $charge
+     * @param Order $order
+     * @return string|null error message, null when the charge matches the order
+     */
+    public function getChargeAmountError($charge, $order)
+    {
+        $expected = $this->toInt(round($order->getGrandTotal() * 100));
+        $amount = is_array($charge) && isset($charge['amount']) ? (int)$charge['amount'] : null;
+        $currency = is_array($charge) ? ($charge['currency'] ?? null) : null;
+
+        if ($currency !== $order->getOrderCurrencyCode() || $amount !== $expected) {
+            return sprintf(
+                'charge %s %s does not match the order total %s %s.',
+                $amount === null ? '-' : $this->convertAmount($amount),
+                $currency ?? '-',
+                $this->convertAmount($expected),
+                $order->getOrderCurrencyCode()
+            );
+        }
+
+        return null;
     }
 
     /**

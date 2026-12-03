@@ -222,7 +222,7 @@ class Payment extends AbstractHelper
      * Get Billwerk customer handle from order.
      *
      * @param OrderInterface|Order $order
-     * @return false|string|null
+     * @return false|string false when the Magento customer has no valid stored handle
      * @throws NoSuchEntityException|GuzzleException
      */
     public function getBillwerkCustomerHandle($order)
@@ -242,12 +242,8 @@ class Payment extends AbstractHelper
                 $this->logger->addInfo($e->getMessage());
             }
         }
-        if (!$customerHandle) {
-            $customerEmail = $order->getCustomerEmail();
-            $customerHandle = $this->customerHelper->search($apiKey, $customerEmail);
-        }
-
-        return $customerHandle;
+        // without a stored handle, false makes the caller create a new Frisbii customer
+        return $customerHandle ?: false;
     }
 
     /**
@@ -302,13 +298,16 @@ class Payment extends AbstractHelper
         } else {
             $grandTotal = 0;
             foreach ($orderLines as $orderLine) {
-                $grandTotal += $orderLine['amount'];
+                $grandTotal += $orderLine['amount'] * $orderLine['quantity'];
             }
             $orderData['amount'] = $this->helper->toInt($grandTotal);
         }
 
         $settle = $this->helper->getConfig('auto_capture', $order->getStoreId()) == 1;
         $options = $this->defaultOption($order);
+        // a mixed order needs the stored payment method to create its subscription
+        unset($options['recurring_optional']);
+        $options['recurring'] = true;
 
         $orderData['metadata'] = [
             'magento' => [

@@ -24,6 +24,7 @@ use Magento\Sales\Model\Order;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Data;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Logger;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Payment;
+use Radarsofthouse\BillwerkPlusSubscription\Model\ResourceModel\Session\CollectionFactory as SessionCollectionFactory;
 
 class Redirect extends Action
 {
@@ -69,6 +70,16 @@ class Redirect extends Action
     protected $orderManagement;
 
     /**
+     * @var SessionCollectionFactory
+     */
+    protected $sessionCollectionFactory;
+
+    /**
+     * A reload or the back button within this time reuses the payment session (seconds)
+     */
+    private const SESSION_REUSE_SECONDS = 1800;
+
+    /**
      * @param Context $context
      * @param PageFactory $resultPageFactory
      * @param RedirectFactory $resultRedirectFactory
@@ -79,6 +90,7 @@ class Redirect extends Action
      * @param ProductRepositoryInterface $productRepository
      * @param OrderRepositoryInterface $orderRepository
      * @param OrderManagementInterface $orderManagement
+     * @param SessionCollectionFactory $sessionCollectionFactory
      */
     public function __construct(
         Context                                     $context,
@@ -90,7 +102,8 @@ class Redirect extends Action
         Logger                                      $logger,
         ProductRepositoryInterface                  $productRepository,
         OrderRepositoryInterface                    $orderRepository,
-        OrderManagementInterface $orderManagement
+        OrderManagementInterface $orderManagement,
+        SessionCollectionFactory $sessionCollectionFactory
     ) {
         parent::__construct($context);
         $this->resultPageFactory = $resultPageFactory;
@@ -102,6 +115,7 @@ class Redirect extends Action
         $this->scopeConfig = $scopeConfig;
         $this->productRepository = $productRepository;
         $this->orderManagement = $orderManagement;
+        $this->sessionCollectionFactory = $sessionCollectionFactory;
     }
 
     /**
@@ -127,17 +141,28 @@ class Redirect extends Action
                 return $this->redirect();
             }
 
+            // a paid or cancelled order must not get a new payment session
+            if (!in_array($order->getState(), [Order::STATE_NEW, Order::STATE_PENDING_PAYMENT], true)) {
+                $this->logger->addDebug('Order #' . $order->getIncrementId() . ' is not waiting for payment.');
+                return $this->redirect();
+            }
+
             $isMixedOrder = $this->helper->isMixedOrder($order);
+            $paymentTransactionId = $this->getRecentSessionHandle(
+                $order,
+                $isMixedOrder ? 'mixed_order' : 'subscription_order'
+            );
 
             if ($isMixedOrder) {
-                $paymentTransactionId = $this->paymentHelper->createCheckoutSession($order);
+                $paymentTransactionId = $paymentTransactionId ?? $this->paymentHelper->createCheckoutSession($order);
                 if (empty($order->getBillwerkOrderType())) {
                     $order->setBillwerkOrderType('Mixed');
                 }
                 $this->logger->addDebug('DISPLAY_WINDOW_CHECKOUT');
                 $template = 'Radarsofthouse_BillwerkPlusSubscription::standard/window/checkout.phtml';
             } else {
-                $paymentTransactionId = $this->paymentHelper->createSubscriptionSession($order);
+                $paymentTransactionId = $paymentTransactionId
+                    ?? $this->paymentHelper->createSubscriptionSession($order);
                 if (empty($order->getBillwerkOrderType())) {
                     $order->setBillwerkOrderType('Subscription');
                 }
@@ -164,6 +189,33 @@ class Redirect extends Action
         }
         $resultPage->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0', true);
         return $resultPage;
+    }
+
+    /**
+     * Payment session created for the order in the last minutes, so a reload does not create a new one
+     *
+     * @param Order $order
+     * @param string $orderType
+     * @return string|null session handle
+     */
+    private function getRecentSessionHandle($order, $orderType)
+    {
+        $session = $this->sessionCollectionFactory->create()
+            ->addFieldToFilter('order_id', (int)$order->getId())
+            ->addFieldToFilter('order_type', $orderType)
+            // created is saved with date(), Magento runs PHP in UTC
+            ->addFieldToFilter('created', ['gteq' => date('Y-m-d H:i:s', time() - self::SESSION_REUSE_SECONDS)])
+            ->setOrder('session_id', 'DESC')
+            ->setPageSize(1)
+            ->getFirstItem();
+
+        $handle = (string)$session->getHandle();
+        if ($handle === '') {
+            return null;
+        }
+        $this->logger->addDebug('Reuse payment session for order #' . $order->getIncrementId());
+
+        return $handle;
     }
 
     /**

@@ -94,7 +94,7 @@ class Customer extends AbstractHelper
     public function get($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/$handle");
+        $response = $this->client->get($apiKey, Api::path(self::ENDPOINT, $handle));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);

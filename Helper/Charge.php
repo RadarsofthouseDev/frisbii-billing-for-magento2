@@ -40,6 +40,18 @@ class Charge extends AbstractHelper
     }
 
     /**
+     * Whether the last request was answered with 404 Not Found
+     *
+     * @return bool
+     */
+    public function isLastNotFound(): bool
+    {
+        $response = $this->client->getLastResponse();
+
+        return (int)($response['headers']['http_code'] ?? 0) === 404;
+    }
+
+    /**
      * Get charge by invoice id or handle
      *
      * @param string $apiKey
@@ -50,7 +62,7 @@ class Charge extends AbstractHelper
     public function get($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->get($apiKey, self::ENDPOINT . "/{$handle}");
+        $response = $this->client->get($apiKey, Api::path(self::ENDPOINT, $handle));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -150,7 +162,7 @@ class Charge extends AbstractHelper
     public function settle($apiKey, $handle, $settle = ['key' => ''])
     {
         $log = ['param' => ['handle' => $handle, 'settle' => $settle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT . "/{$handle}/settle", $settle);
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'settle'), $settle);
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -176,7 +188,7 @@ class Charge extends AbstractHelper
     public function cancel($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->post($apiKey, self::ENDPOINT . "/{$handle}/cancel");
+        $response = $this->client->post($apiKey, Api::path(self::ENDPOINT, $handle, 'cancel'));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);
@@ -202,7 +214,7 @@ class Charge extends AbstractHelper
     public function delete($apiKey, $handle)
     {
         $log = ['param' => ['handle' => $handle]];
-        $response = $this->client->delete($apiKey, self::ENDPOINT . "/{$handle}");
+        $response = $this->client->delete($apiKey, Api::path(self::ENDPOINT, $handle));
         if ($this->client->success()) {
             $log['response'] = $response;
             $this->logger->addInfo(__METHOD__, $log, true);

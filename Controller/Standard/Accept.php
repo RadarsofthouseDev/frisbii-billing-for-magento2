@@ -29,6 +29,7 @@ use Radarsofthouse\BillwerkPlusSubscription\Api\Data\SessionInterfaceFactory;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Charge;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Data;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Logger;
+use Radarsofthouse\BillwerkPlusSubscription\Helper\MixedSubscription;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Payment;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\PaymentMethod;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Subscription;
@@ -131,6 +132,11 @@ class Accept extends Action
     protected $lockManager;
 
     /**
+     * @var MixedSubscription
+     */
+    protected $mixedSubscription;
+
+    /**
      * @param Context $context
      * @param Http $request
      * @param JsonFactory $resultJsonFactory
@@ -150,6 +156,7 @@ class Accept extends Action
      * @param Charge $chargeHelper
      * @param PaymentMethod $paymentMethodHelper
      * @param LockManagerInterface $lockManager
+     * @param MixedSubscription $mixedSubscription
      */
     public function __construct(
         Context $context,
@@ -170,7 +177,8 @@ class Accept extends Action
         Payment $paymentHelper,
         Charge $chargeHelper,
         PaymentMethod $paymentMethodHelper,
-        LockManagerInterface $lockManager
+        LockManagerInterface $lockManager,
+        MixedSubscription $mixedSubscription
     ) {
         $this->request = $request;
         $this->url = $context->getUrl();
@@ -191,6 +199,7 @@ class Accept extends Action
         $this->chargeHelper = $chargeHelper;
         $this->paymentMethodHelper = $paymentMethodHelper;
         $this->lockManager = $lockManager;
+        $this->mixedSubscription = $mixedSubscription;
         parent::__construct($context);
     }
 
@@ -213,7 +222,14 @@ class Accept extends Action
             : '';
         $isAjax = isset($params['_isAjax']) ? 1 : 0;
 
-        $this->logger->addDebug(__METHOD__, $params);
+        // log only the known parameters, shortened: the request can contain anything
+        $logParams = [];
+        foreach (['id', 'invoice', 'customer', 'payment_method', 'subscription', 'error'] as $key) {
+            if (isset($params[$key]) && is_scalar($params[$key])) {
+                $logParams[$key] = substr((string)$params[$key], 0, 64);
+            }
+        }
+        $this->logger->addDebug(__METHOD__, $logParams);
 
         if ($id === '') {
             return $this->rejectCallback($isAjax);
@@ -228,10 +244,11 @@ class Accept extends Action
             return $this->rejectCallback($isAjax);
         }
 
-        $lockName = 'billwerkplus_accept_' . hash('sha256', $id);
+        // same lock as the webhook, so the subscription of a mixed order is created only once
+        $lockName = $this->mixedSubscription->getLockName($orderId);
         if (!$this->lockManager->lock($lockName, 30)) {
-            // another request is already processing this session
-            $this->logger->addDebug('Accept callback is already being processed for the session.');
+            // another request is already processing this order
+            $this->logger->addDebug('Accept callback is already being processed for the order.');
             return $this->successResult($isAjax);
         }
 
@@ -269,32 +286,19 @@ class Accept extends Action
             // only values confirmed by the provider are used from here on
             $customerHandle = $verified['customer'];
 
-            try {
-                $customerSubscriber = $this->customerSubscriberRepository->get($order->getCustomerId());
-                $customerSubscriber->setCustomerHandle($customerHandle);
-            } catch (NoSuchEntityException $exception) {
-                /** @var \Radarsofthouse\BillwerkPlusSubscription\Api\Data\CustomerSubscriberInterface $customerSubscriber */
-                $customerSubscriber = $this->customerSubscriberFactory->create();
-                $customerSubscriber->setCustomerHandle($customerHandle);
-                $customerSubscriber->setCustomerId(((int)$order->getCustomerId()));
-            }
-
-            try {
-                $customerSubscriber->setSubscriptionActive(1);
-                $this->customerSubscriberRepository->save($customerSubscriber);
-            } catch (LocalizedException $e) {
-                $this->logger->addDebug($e->getMessage());
-            }
-
             if ($orderType === 'subscription_order') {
+                $this->mixedSubscription->saveCustomerSubscriber($order, $customerHandle);
                 $subscriptionHandle = $verified['subscription'];
                 $order->setBillwerkSubHandle($subscriptionHandle);
                 $order->save();
-                $this->saveCustomerSubscription($order, $customerHandle, $subscriptionHandle);
-            } elseif (empty($order->getBillwerkSubHandle())) {
-                // mixed order: create the provider subscription only once per order
-                $subscriptionHandle = $this->createMixedOrderSubscription(
-                    $apiKey,
+                $this->mixedSubscription->saveCustomerSubscription($order, $customerHandle, $subscriptionHandle);
+            } elseif ($verified['amount_error'] !== null) {
+                // charged amount differs from the order total: the webhook holds the order for the
+                // merchant, the paid customer still sees the success page instead of an empty cart
+                $this->logger->addError('Accept callback: subscription not created, ' . $verified['amount_error']);
+            } else {
+                // mixed order: creates the subscription unless the webhook already did
+                $subscriptionHandle = $this->mixedSubscription->createIfMissing(
                     $order,
                     $customerHandle,
                     $verified['payment_method']
@@ -302,11 +306,6 @@ class Accept extends Action
                 if ($subscriptionHandle === null) {
                     return $this->rejectCallback($isAjax);
                 }
-                $this->saveCustomerSubscription($order, $customerHandle, $subscriptionHandle);
-                $order->setBillwerkSubHandle($subscriptionHandle);
-                $order->save();
-            } else {
-                $this->logger->addDebug('Subscription already created for the order, skip creating a new one.');
             }
         } finally {
             $this->lockManager->unlock($lockName);
@@ -350,6 +349,13 @@ class Accept extends Action
             return null;
         }
 
+        // Frisbii creates the subscription as pending when the checkout opens,
+        // it is confirmed only when the customer has added a payment method (same check as Cancel)
+        if (empty($subscription['payment_method_added'])) {
+            $this->logger->addError('Rejected accept callback: no payment method added to the subscription.');
+            return null;
+        }
+
         return ['customer' => (string)$subscription['customer'], 'subscription' => $subscriptionHandle];
     }
 
@@ -362,7 +368,8 @@ class Accept extends Action
      * @param string $invoice
      * @param string $customerHandle
      * @param string $paymentMethod
-     * @return array|null ['customer' => string, 'payment_method' => string] or null when not verified
+     * @return array|null ['customer' => string, 'payment_method' => string, 'amount_error' => string|null]
+     *                    or null when not verified
      */
     private function verifyMixedOrder($apiKey, $order, $sessionHandle, $invoice, $customerHandle, $paymentMethod)
     {
@@ -395,93 +402,12 @@ class Accept extends Action
             return null;
         }
 
-        return ['customer' => (string)$paymentMethodData['customer'], 'payment_method' => $paymentMethod];
-    }
-
-    /**
-     * Create the provider subscription of a mixed order.
-     *
-     * @param string $apiKey
-     * @param \Magento\Sales\Api\Data\OrderInterface $order
-     * @param string $customerHandle
-     * @param string $paymentMethod
-     * @return string|null subscription handle
-     */
-    private function createMixedOrderSubscription($apiKey, $order, $customerHandle, $paymentMethod)
-    {
-        ['plan' => $plan, 'qty' => $qty, 'addOns' => $addOns] =
-            $this->paymentHelper->getSubscriptionPlanWithAddons($order);
-        ['couponCode' => $couponCode, 'discountHandles' => $discountHandles] =
-            $this->paymentHelper->getCouponAndDiscounts($order, $plan, $customerHandle);
-        $subscription = [
-            'customer' => $customerHandle,
-            'plan' => $plan,
-            'quantity' => (int)$qty,
-            'source' => $paymentMethod,
-            'signup_method' => 'source',
-            'generate_handle' => true,
-            'metadata' => [
-                'magento' => [
-                    'module' => 'subscription',
-                    'orderId' => $order->getId(),
-                    'orderType' => 'Mixed',
-                    'orderIncrementId' => $order->getIncrementId(),
-                    'customerId' => $order->getCustomerId(),
-                ]
-            ]
+        return [
+            'customer' => (string)$paymentMethodData['customer'],
+            'payment_method' => $paymentMethod,
+            // the customer has paid, so the callback is accepted, but no subscription is created
+            'amount_error' => $this->helper->getChargeAmountError($charge, $order),
         ];
-        if ($this->helper->getConfig('api_key_type', $order->getStoreId()) == '0') {
-            $subscription['test'] = true;
-        }
-        if ($addOns) {
-            $subscription['add_ons'] = $addOns;
-        }
-        if (!empty($couponCode)) {
-            $subscription['coupon_codes'] = [$couponCode];
-        }
-        if (!empty($discountHandles)) {
-            foreach ($discountHandles as $discountHandle) {
-                $subscription['subscription_discounts'][] = [
-                    'handle' => "{$order->getIncrementId()}_$discountHandle",
-                    'discount' => $discountHandle,
-                ];
-            }
-        }
-        $this->logger->addDebug(__METHOD__, $subscription);
-        $created = $this->subscriptionHelper->create($apiKey, $subscription);
-        if (!is_array($created) || empty($created['handle'])) {
-            $this->logger->addError('Unable to create the subscription for the mixed order.');
-            return null;
-        }
-
-        return (string)$created['handle'];
-    }
-
-    /**
-     * Save the local subscription row when it does not exist yet.
-     *
-     * @param \Magento\Sales\Api\Data\OrderInterface $order
-     * @param string $customerHandle
-     * @param string $subscriptionHandle
-     * @return void
-     */
-    private function saveCustomerSubscription($order, $customerHandle, $subscriptionHandle)
-    {
-        /** @var \Radarsofthouse\BillwerkPlusSubscription\Api\Data\CustomerSubscriptionInterface $customerSubscription */
-        $customerSubscription = $this->customerSubscriptionFactory->create();
-        $customerSubscription->load($subscriptionHandle, 'subscription_handle');
-        if (!$customerSubscription->getEntityId()) {
-            $customerSubscription->setCustomerHandle($customerHandle);
-            $customerSubscription->setCustomerId($order->getCustomerId());
-            $customerSubscription->setSubscriptionHandle($subscriptionHandle);
-            $customerSubscription->setOrderId($order->getId());
-            $customerSubscription->setStatus('active');
-            try {
-                $this->customerSubscriptionRepository->save($customerSubscription);
-            } catch (LocalizedException $e) {
-                $this->logger->addDebug($e->getMessage());
-            }
-        }
     }
 
     /**

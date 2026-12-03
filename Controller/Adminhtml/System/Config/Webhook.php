@@ -12,6 +12,7 @@ namespace Radarsofthouse\BillwerkPlusSubscription\Controller\Adminhtml\System\Co
 use IntlDateFormatter;
 use Magento\Backend\App\Action;
 use Magento\Backend\App\Action\Context;
+use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\Response\Http;
 use Magento\Framework\Controller\Result\JsonFactory;
 use Magento\Framework\Serialize\Serializer\Json;
@@ -21,8 +22,9 @@ use Radarsofthouse\BillwerkPlusSubscription\Helper\Data as DataHelper;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Logger;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Webhook as WebhookHelper;
 
-class Webhook extends Action
+class Webhook extends Action implements HttpPostActionInterface
 {
+    public const ADMIN_RESOURCE = 'Radarsofthouse_BillwerkPlusSubscription::config_billwerkplus_subscription';
 
     /**
      * @var JsonFactory
@@ -93,6 +95,18 @@ class Webhook extends Action
     {
         $result = $this->resultJsonFactory->create();
         $lastUpdateTime = $this->timezone->formatDate(null, IntlDateFormatter::MEDIUM, true);
+
+        // the action changes the provider settings, so it must not run on a GET link
+        if (!$this->getRequest()->isPost()) {
+            return $result->setHttpResponseCode(405)
+                ->setHeader('Allow', 'POST', true)
+                ->setData([
+                    'success' => false,
+                    'message' => 'Only POST requests are allowed.',
+                    'time' => $lastUpdateTime,
+                ]);
+        }
+
         try {
             $apiKeys = [];
             $seenApiKeys = [];
@@ -156,16 +170,5 @@ class Webhook extends Action
             'message' => 'No configured API keys were found.',
             'time' => $lastUpdateTime,
         ]);
-    }
-
-    /**
-     * Check permission.
-     *
-     * @return bool
-     */
-    protected function _isAllowed()
-    {
-        return $this->_authorization
-            ->isAllowed('Radarsofthouse_BillwerkPlusSubscription::config_billwerkplus_subscription');
     }
 }

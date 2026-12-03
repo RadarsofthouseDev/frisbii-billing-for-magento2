@@ -1,4 +1,7 @@
 # Changelog
+## Version 1.0.24 on 3 December 2026
+- Payment improvements
+
 ## Version 1.0.23 on 17 November 2026
 - Payment improvements
 

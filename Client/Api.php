@@ -141,6 +141,29 @@ class Api
     }
 
     /**
+     * Build an API path, each value is encoded as one path segment.
+     *
+     * Example: Api::path('subscription', $handle, 'metadata') => "subscription/<handle>/metadata"
+     *
+     * @param string $base fixed endpoint, not encoded
+     * @param mixed ...$segments
+     * @return string
+     */
+    public static function path(string $base, ...$segments): string
+    {
+        $parts = [$base];
+        foreach ($segments as $segment) {
+            $segment = (string)$segment;
+            // "." and ".." must stay a value, not a relative path
+            $parts[] = ($segment === '.' || $segment === '..')
+                ? str_replace('.', '%2E', $segment)
+                : rawurlencode($segment);
+        }
+
+        return implode('/', $parts);
+    }
+
+    /**
      * Perform a DELETE request
      *
      * @param string $apiKey

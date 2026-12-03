@@ -46,12 +46,14 @@ use Radarsofthouse\BillwerkPlusSubscription\Helper\Data;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Email;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Invoice as InvoiceHelper;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Logger;
+use Radarsofthouse\BillwerkPlusSubscription\Helper\MixedSubscription;
 use Radarsofthouse\BillwerkPlusSubscription\Helper\Subscription;
 use Radarsofthouse\BillwerkPlusSubscription\Model\StatusFactory;
 use Radarsofthouse\BillwerkPlusSubscription\Model\ResourceModel\Webhook as WebhookResource;
 
 class Index extends Action
 {
+    // 3 days, so webhooks that Frisbii retries after a shop outage are still accepted
     public const MAX_WEBHOOK_AGE = 259200;
     public const MAX_WEBHOOK_CLOCK_SKEW = 300;
     private const RENEWAL_ORDER_LOOKUP_ATTEMPTS = 5;
@@ -213,6 +215,11 @@ class Index extends Action
     protected $webhookResource;
 
     /**
+     * @var MixedSubscription
+     */
+    protected $mixedSubscription;
+
+    /**
      * @var array
      */
     protected $webhookSecretResolution = [];
@@ -252,6 +259,7 @@ class Index extends Action
      * @param QuoteFactory $quoteFactory
      * @param StoreManagerInterface $storeManager
      * @param WebhookResource $webhookResource
+     * @param MixedSubscription $mixedSubscription
      * @throws LocalizedException
      */
     public function __construct(
@@ -288,7 +296,8 @@ class Index extends Action
         CustomerRepositoryInterface $customerRepository,
         QuoteFactory $quoteFactory,
         StoreManagerInterface $storeManager,
-        WebhookResource $webhookResource
+        WebhookResource $webhookResource,
+        MixedSubscription $mixedSubscription
     ) {
         $this->resultPageFactory = $resultPageFactory;
         $this->logger = $logger;
@@ -323,6 +332,7 @@ class Index extends Action
         $this->quoteFactory = $quoteFactory;
         $this->storeManager = $storeManager;
         $this->webhookResource = $webhookResource;
+        $this->mixedSubscription = $mixedSubscription;
         $this->context = $context;
         parent::__construct($context);
 
@@ -397,6 +407,8 @@ class Index extends Action
             if (!array_key_exists('event_type', $receiveData)) {
                 throw new Exception('This request event_type not found.', 404);
             }
+            // The signature covers only the timestamp and the webhook id, not the event body.
+            // Every handler must read the real state from the API before it changes an order.
             switch ($receiveData['event_type']) {
                 case 'invoice_refund':
                     // phpcs:ignore Magento2.Functions.DiscouragedFunction
@@ -537,6 +549,8 @@ class Index extends Action
         $signature = isset($data['signature']) && is_scalar($data['signature'])
             ? (string)$data['signature']
             : '';
+        // request values are shortened before they are logged
+        $logIds = ['webhook_id' => substr($webhookId, 0, 64), 'event_type' => substr($eventType, 0, 64)];
 
         if (
             trim($webhookId) === ''
@@ -561,11 +575,15 @@ class Index extends Action
         }
 
         try {
+            // ISO 8601 only, e.g. 2015-06-25T12:10:00.64Z (no relative or free text dates)
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/', $timestamp)) {
+                throw new \InvalidArgumentException('Unexpected timestamp format.');
+            }
             $timestampValue = (new \DateTimeImmutable($timestamp))->getTimestamp();
         } catch (\Exception $exception) {
             $this->logger->addError('Rejected webhook with invalid timestamp format.', [
-                'webhook_id' => $webhookId,
-                'timestamp' => $timestamp,
+                'webhook_id' => substr($webhookId, 0, 64),
+                'timestamp' => substr($timestamp, 0, 64),
             ]);
 
             return [
@@ -581,8 +599,8 @@ class Index extends Action
             || $timestampValue < $now - self::MAX_WEBHOOK_AGE - self::MAX_WEBHOOK_CLOCK_SKEW
         ) {
             $this->logger->addError('Rejected stale or future webhook.', [
-                'webhook_id' => $webhookId,
-                'timestamp' => $timestamp,
+                'webhook_id' => substr($webhookId, 0, 64),
+                'timestamp' => substr($timestamp, 0, 64),
                 'timestamp_epoch' => $timestampValue,
                 'server_time_epoch' => $now,
                 'age_seconds' => $now - $timestampValue,
@@ -601,7 +619,7 @@ class Index extends Action
         if ($secret === '') {
             $this->logger->addError(
                 'Webhook secret is not configured.',
-                array_merge(['webhook_id' => $webhookId, 'event_type' => $eventType], $this->webhookSecretResolution)
+                array_merge($logIds, $this->webhookSecretResolution)
             );
 
             return [
@@ -615,7 +633,7 @@ class Index extends Action
         if (!hash_equals($expectedSignature, strtolower(trim($signature)))) {
             $this->logger->addError(
                 'Rejected webhook with invalid signature.',
-                array_merge(['webhook_id' => $webhookId, 'event_type' => $eventType], $this->webhookSecretResolution)
+                array_merge($logIds, $this->webhookSecretResolution)
             );
 
             return [
@@ -659,7 +677,7 @@ class Index extends Action
         $secretField = (int)$apiKeyType === 1 ? 'webhook_secret' : 'webhook_secret_test';
         $secret = $this->helper->getWebhookSecret($storeId);
         $this->webhookSecretResolution = [
-            'invoice' => $invoice !== '' ? $invoice : null,
+            'invoice' => $invoice !== '' ? substr($invoice, 0, 64) : null,
             'order_found' => $orderFound,
             'store_id' => $storeId,
             'scope' => $storeId === null ? 'current_store_fallback' : 'order_store',
@@ -775,6 +793,12 @@ class Index extends Action
 
                 $chargeRes = $this->chargeHelper->get($apiKey, $order_id);
 
+                // create the subscription if the accept page and authorize did not,
+                // never for an order whose charged amount differs from its total
+                $amountError = $this->helper->getChargeAmountError($chargeRes, $order);
+                $hasSubscription = $amountError === null
+                    && $this->mixedSubscription->ensureFromCharge($order, $chargeRes, 'invoice_settled');
+
                 $_invoiceType = "";
                 $_createInvoice = false;
 
@@ -827,6 +851,12 @@ class Index extends Action
                 if ($transactionID) {
                     $this->helper->setReepayPaymentState($order->getPayment(), 'settled');
                     $order->save();
+                    // held order: canInvoice() is false, so no invoice is created below
+                    if ($amountError !== null) {
+                        $this->holdForAmount($order, $amountError);
+                    } elseif (!$hasSubscription) {
+                        $this->mixedSubscription->holdOrder($order);
+                    }
 
                     if ($_createInvoice && $order->canInvoice()) {
                         $invoice = $this->invoiceService->prepareInvoice($order);
@@ -1204,7 +1234,18 @@ class Index extends Action
             $newOrderStatus->save();
             $this->logger->addDebug('save reepay status');
 
+            // a mixed order is confirmed only when the amount matches and its subscription exists
+            $amountError = $this->helper->getChargeAmountError($chargeRes, $order);
+            $hasSubscription = $order->getBillwerkOrderType() !== 'Mixed'
+                || ($amountError === null
+                    && $this->mixedSubscription->ensureFromCharge($order, $chargeRes, 'invoice_authorized'));
+
             $this->helper->addTransactionToOrder($order, $chargeRes);
+            if ($amountError !== null) {
+                $this->holdForAmount($order, $amountError);
+            } elseif (!$hasSubscription) {
+                $this->mixedSubscription->holdOrder($order);
+            }
             $this->logger->addDebug('order #' . $order_id . ' has been authorized by the webhook');
 
             return [
@@ -1243,6 +1284,25 @@ class Index extends Action
         }
 
         return null;
+    }
+
+    /**
+     * Put the order on hold because the charged amount differs from the order total
+     *
+     * @param Order $order
+     * @param string $amountError
+     * @return void
+     */
+    protected function holdForAmount($order, $amountError)
+    {
+        $this->logger->addError('Order #' . $order->getIncrementId() . ' put on hold: ' . $amountError);
+        if ($order->getState() === Order::STATE_HOLDED) {
+            return;
+        }
+        $this->mixedSubscription->holdOrder(
+            $order,
+            __('Frisbii: %1 Check the payment before shipping.', ucfirst($amountError))
+        );
     }
 
     /**
@@ -1470,6 +1530,13 @@ class Index extends Action
             $order->setBillwerkOrderType('Renewal');
             $order->setBillwerkSubHandle($data['subscription']);
             $order->setBillwerkSubInvHandle($data['invoice']);
+            $order->addStatusHistoryComment(__(
+                'Frisbii: renewal order created by the subscription_renewal webhook '
+                . '(subscription %1, invoice %2, base order #%3).',
+                $data['subscription'],
+                $data['invoice'],
+                $baseOrder->getIncrementId()
+            ));
             $order->save();
             $this->logger->addDebug(__METHOD__ . __LINE__);
             return [
